@@ -1,0 +1,2 @@
+.masthead h1 em{font-size:0}.masthead h1 em::after{content:'com Signal.';font-size:clamp(42px,6vw,78px)}
+@media(max-width:560px){.masthead h1 em::after{font-size:50px}}

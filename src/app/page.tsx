@@ -1,0 +1,60 @@
+'use client';
+
+import { ChangeEvent, useEffect, useMemo, useState } from 'react';
+import './signal-card.css';
+import './detail-empty.css';
+import './profile-controls.css';
+import './layout-overrides.css';
+import './branding.css';
+import './pagination.css';
+import { filterJobs, inferSkillsFromResume, validatePreferences } from '@/lib/job-radar';
+import { JOBS_KEY, PROFILE_KEY, readStored, saveJobs, savePreferences } from '@/lib/job-radar-storage';
+import type { Job, SearchProfile, UserPreferences } from '@/lib/job-radar';
+
+const initial: UserPreferences = { email: 'ana@exemplo.com', skills: ['React', 'TypeScript'], location: 'Remoto', minSalary: 12000, contractType: 'CLT' };
+
+function Pagination({ page, pageCount, onChange }: { page: number; pageCount: number; onChange: (value: number) => void }) {
+  if (pageCount <= 1) return null;
+  return <nav className="pagination" aria-label="Paginação de vagas">
+    <button type="button" disabled={page === 1} onClick={() => onChange(page - 1)}>← Anterior</button>
+    <div>{Array.from({ length: pageCount }, (_, index) => index + 1).map((number) => <button type="button" className={number === page ? 'current' : ''} key={number} onClick={() => onChange(number)} aria-label={`Página ${number}`}>{number}</button>)}</div>
+    <button type="button" disabled={page === pageCount} onClick={() => onChange(page + 1)}>Próxima →</button>
+  </nav>;
+}
+
+export default function Home() {
+  const [profile, setProfile] = useState(initial), [resumeText, setResumeText] = useState(''), [resumeName, setResumeName] = useState('');
+  const [jobs, setJobs] = useState<Job[]>([]), [selected, setSelected] = useState<Job | null>(null), [query, setQuery] = useState(''), [threshold, setThreshold] = useState(0), [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(false), [resumeLoading, setResumeLoading] = useState(false), [notice, setNotice] = useState(''), [sourceLabel, setSourceLabel] = useState('Nenhuma busca realizada'), [dark, setDark] = useState(false), [skillDraft, setSkillDraft] = useState('');
+
+  useEffect(() => { setProfile(readStored(PROFILE_KEY, initial)); setJobs(readStored(JOBS_KEY, [])); setDark(localStorage.getItem('signal-theme') === 'dark'); }, []);
+  useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; localStorage.setItem('signal-theme', dark ? 'dark' : 'light'); }, [dark]);
+  useEffect(() => { if (!resumeText) return; const recognized = inferSkillsFromResume(resumeText); if (recognized.length) setProfile((current) => { const skills = [...new Set([...current.skills, ...recognized])]; return skills.length === current.skills.length ? current : { ...current, skills }; }); }, [resumeText]);
+  useEffect(() => { setPage(1); }, [query, threshold, jobs.length]);
+
+  const filteredJobs = useMemo(() => filterJobs(jobs, threshold).filter((job) => `${job.title} ${job.company}`.toLowerCase().includes(query.toLowerCase())), [jobs, threshold, query]);
+  const pageCount = Math.max(1, Math.ceil(filteredJobs.length / 5));
+  const visibleJobs = filteredJobs.slice((page - 1) * 5, page * 5);
+  const average = jobs.length ? Math.round(jobs.reduce((sum, job) => sum + (job.matchScore ?? 0), 0) / jobs.length) : 0;
+  const inferred = resumeText ? inferSkillsFromResume(resumeText) : [];
+  const update = (key: keyof UserPreferences, value: string | number) => setProfile((current) => ({ ...current, [key]: value }));
+  const addSkill = (value = skillDraft) => { const skill = value.trim(); if (skill && !profile.skills.some((item) => item.toLowerCase() === skill.toLowerCase())) setProfile((current) => ({ ...current, skills: [...current.skills, skill] })); setSkillDraft(''); };
+  const removeSkill = (skill: string) => setProfile((current) => ({ ...current, skills: current.skills.filter((item) => item !== skill) }));
+
+  async function readResume(event: ChangeEvent<HTMLInputElement>) { const file = event.target.files?.[0]; if (!file) return; setResumeLoading(true); setNotice(''); try { if (file.type === 'text/plain' || file.name.endsWith('.md')) { setResumeText(await file.text()); setResumeName(file.name); } else if (file.type === 'application/pdf') { const form = new FormData(); form.append('file', file); const response = await fetch('/api/resume/parse', { method: 'POST', body: form }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setResumeText(data.text); setResumeName(data.fileName); } else throw new Error('Use um arquivo PDF, TXT ou Markdown.'); setNotice('Currículo lido. Revise as skills reconhecidas antes de buscar.'); } catch (error) { setNotice(error instanceof Error ? error.message : 'Não foi possível ler o currículo.'); } finally { setResumeLoading(false); } }
+  async function searchJobs() { const searchProfile: SearchProfile = { ...profile, resumeText }; const error = validatePreferences(searchProfile); if (error) { setNotice(error); return; } setLoading(true); setNotice(''); try { const response = await fetch('/api/jobs/search', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(searchProfile) }); const data = await response.json(); if (!response.ok) throw new Error(data.error); setJobs(data.jobs); setSourceLabel(data.source); saveJobs(data.jobs); savePreferences(profile); setNotice(`${data.jobs.length} vagas analisadas${resumeText ? ' com seu currículo' : ''}.`); } catch (error) { setNotice(error instanceof Error ? error.message : 'Busca indisponível.'); } finally { setLoading(false); } }
+
+  return <main className="radar">
+    <aside className="rail"><div className="mark">S</div><div className="rail-label">SIGNAL<span>.</span></div><small>RADAR<br /><b>01</b></small></aside>
+    <section className="workspace" suppressHydrationWarning>
+      <header className="masthead"><div><p className="kicker">RADAR PESSOAL · 30 JUL 2026</p><h1>Oportunidades<br /><em>com sinal.</em></h1><p className="intro">Um filtro inteligente para não perder tempo com vagas que não combinam com você.</p></div><aside className="signal-card"><p className="kicker">COMO O SIGNAL LÊ</p><strong>Uma triagem<br />explicável.</strong><div className="signal-bars"><span><i style={{ width: '55%' }} />Skills <b>55%</b></span><span><i style={{ width: '20%' }} />Localização <b>20%</b></span><span><i style={{ width: '25%' }} />Salário + contrato <b>25%</b></span></div><small>O currículo adiciona contexto às skills.</small></aside><div className="header-actions"><button className="theme-toggle" onClick={() => setDark(!dark)} aria-label="Alternar tema">{dark ? '☀ Tema claro' : '☾ Tema escuro'}</button><button className="primary" onClick={searchJobs} disabled={loading}>{loading ? 'Analisando...' : '↻ Buscar agora'}</button></div></header>
+      {notice && <div className="notice" role="status">{notice}</div>}
+      <section className="stats"><div><span>Encontradas hoje</span><b>{jobs.length || '—'}</b><small>vagas no radar</small></div><div><span>Match médio</span><b>{average ? `${average}%` : '—'}</b><small>aderência ao perfil</small></div><div><span>Alta aderência</span><b>{jobs.filter((job) => (job.matchScore ?? 0) >= 85).length || '—'}</b><small>acima de 85%</small></div></section>
+      <section className="profile"><div className="profile-summary"><p className="kicker">SEU PERFIL</p><strong>Preferências de busca</strong><span>Esses dados definem como o Signal calcula o match.</span></div><div className="profile-fields"><label>Email<input aria-label="Email para notificações" value={profile.email} onChange={(e) => update('email', e.target.value)} /><small>Para alertas futuros</small></label><label className="skills-field">Skills<div className="skill-picker">{profile.skills.map((skill) => <button type="button" className={`skill-pill ${inferred.includes(skill) ? 'from-resume' : ''}`} key={skill} onClick={() => removeSkill(skill)}>{skill} <span>×</span></button>)}<input aria-label="Adicionar skill" placeholder="Digite e pressione Enter" value={skillDraft} onChange={(e) => setSkillDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addSkill(); } }} /></div><div className="skill-suggestions">{['Python', 'SQL', 'Next.js', 'Figma'].filter((skill) => !profile.skills.includes(skill)).map((skill) => <button type="button" key={skill} onClick={() => addSkill(skill)}>+ {skill}</button>)}</div><small>Bolhas verdes claras vieram do currículo</small></label><label>Localização<select aria-label="Localização" value={profile.location} onChange={(e) => update('location', e.target.value)}><option>Remoto</option><option>São Paulo</option><option>Rio de Janeiro</option></select><small>Onde você quer trabalhar</small></label><label>Salário mínimo<input aria-label="Salário mínimo" type="number" value={profile.minSalary} onChange={(e) => update('minSalary', Number(e.target.value))} /><small>Valor mensal em R$</small></label></div></section>
+      <section className="resume-card"><div><p className="kicker">CURRÍCULO OPCIONAL</p><h2>Deixe o seu histórico dar contexto.</h2><p>O Signal lê seu PDF e reconhece skills técnicas para complementar o perfil acima. O arquivo fica apenas nesta sessão.</p>{resumeName && <span className="resume-loaded">✓ {resumeName} · {inferred.length} skills reconhecidas</span>}</div><label className="upload"><input type="file" accept="application/pdf,.txt,.md,text/plain" onChange={readResume} />{resumeLoading ? 'Lendo currículo…' : resumeName ? 'Trocar currículo' : 'Anexar PDF, TXT ou MD'}<small>PDF até 5 MB</small></label></section>
+      <div className="feed-head"><div><p className="kicker">FEED DE OPORTUNIDADES</p><h2>Vale olhar agora</h2></div><div className="filters"><input aria-label="Buscar vaga" placeholder="Empresa ou cargo" value={query} onChange={(e) => setQuery(e.target.value)} /><select aria-label="Filtro de match" value={threshold} onChange={(e) => setThreshold(Number(e.target.value))}><option value="0">Todos os matches</option><option value="70">70% ou mais</option><option value="85">85% ou mais</option></select></div></div>
+      <div className="columns"><div><div className="job-list">{visibleJobs.length ? visibleJobs.map((job) => <button className={`job-row ${selected?.id === job.id ? 'selected' : ''}`} key={job.id} onClick={() => setSelected(job)}><div className="company-icon">{job.company[0]}</div><div className="job-info"><span>{job.company} · {job.location}</span><strong>{job.title}</strong><small>R$ {job.salary?.toLocaleString('pt-BR') ?? 'a combinar'} · {job.contractType ?? 'A combinar'}</small></div><div className={`match ${(job.matchScore ?? 0) >= 85 ? 'green' : ''}`}><b>{job.matchScore}%</b><small>match</small></div></button>) : <div className="empty"><b>⌁</b><h3>O radar está quieto.</h3><p>Configure seu perfil e busque vagas para receber uma leitura de aderência.</p><button onClick={searchJobs}>Fazer primeira busca</button></div>}</div><Pagination page={page} pageCount={pageCount} onChange={setPage} /></div><aside className="detail">{selected ? <><div className="detail-top"><div className="company-icon big">{selected.company[0]}</div><span className="fit">{selected.analysis?.fit}</span></div><p className="company">{selected.company}</p><h2>{selected.title}</h2><p className="muted">{selected.location} · {selected.contractType}</p><div className="score"><b>{selected.matchScore}%</b><span>aderência ao perfil</span></div><p className="kicker">POR QUE RECOMENDO</p><p className="reason">{selected.analysis?.reasoning}</p><p className="kicker">PONTOS FORTES</p>{selected.analysis?.highlights.map((item) => <p className="positive" key={item}>✓ {item}</p>)}{selected.analysis?.concerns.map((item) => <p className="warning" key={item}>↳ {item}</p>)}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Ver anúncio original ↗</a></> : <div className="detail-empty">←<br /><span>Selecione uma vaga<br />para abrir a análise.</span></div>}</aside></div>
+      <footer><span>Fonte: {sourceLabel}</span><span>Currículos são dados pessoais: evite informações desnecessárias.</span></footer>
+    </section>
+  </main>;
+}
